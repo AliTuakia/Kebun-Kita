@@ -9,6 +9,10 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', [BerandaController::class, 'index'])->name('beranda');
 Route::get('/tanaman/{tanaman}', [BerandaController::class, 'show'])->name('tanaman.show');
 
+// Photos are stored in the database, so they are served by PHP rather than as
+// static files. Public: the catalogue and detail pages need them.
+Route::get('/gambar-tanaman/{tanaman}', [TanamanController::class, 'gambar'])->name('tanaman.gambar');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login'])->name('login.proses');

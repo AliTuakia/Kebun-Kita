@@ -70,13 +70,25 @@
         </thead>
         <tbody>
             @forelse ($daftarTanaman as $tanaman)
-                @php($pathGambar = public_path(\App\Models\Tanaman::UPLOAD_DIR.'/'.$tanaman->gambar))
+                @php
+                    // Photos live in the database, so they are inlined as data
+                    // URIs. Falls back to the sample files under public/ for
+                    // rows that still point at one.
+                    $berkas = $tanaman->berkasGambar;
+                    $pathGambar = public_path(\App\Models\Tanaman::UPLOAD_DIR.'/'.$tanaman->gambar);
+
+                    $sumberGambar = match (true) {
+                        $berkas !== null => 'data:'.$berkas->mime.';base64,'.base64_encode($berkas->data),
+                        is_file($pathGambar) => $pathGambar,
+                        default => null,
+                    };
+                @endphp
                 <tr>
                     <td class="tengah">{{ $loop->iteration }}</td>
                     <td>{{ $tanaman->kode }}</td>
                     <td>
-                        @if (is_file($pathGambar))
-                            <img src="{{ $pathGambar }}" alt="">
+                        @if ($sumberGambar !== null)
+                            <img src="{{ $sumberGambar }}" alt="">
                         @else
                             -
                         @endif

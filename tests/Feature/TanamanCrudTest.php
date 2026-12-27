@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\GambarTanaman;
 use App\Models\Tanaman;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -71,7 +72,7 @@ class TanamanCrudTest extends TestCase
             ->assertSee('Tambah Data Tanaman');
     }
 
-    public function test_store_saves_plant_and_uploads_image(): void
+    public function test_store_saves_plant_and_stores_image_in_database(): void
     {
         $this->post(route('tanaman.store'), $this->dataValid())
             ->assertRedirect(route('tanaman.index'))
@@ -81,7 +82,16 @@ class TanamanCrudTest extends TestCase
 
         $this->assertSame('Cabe Rawit', $tanaman->nama_tanaman);
         $this->assertSame(4, $tanaman->umur);
-        $this->assertFileExists($this->pathGambar($tanaman->gambar));
+
+        // The photo belongs in the database, not on the container filesystem,
+        // which the host wipes after the request.
+        $this->assertFileDoesNotExist($this->pathGambar($tanaman->gambar));
+
+        $berkas = $tanaman->berkasGambar;
+
+        $this->assertNotNull($berkas);
+        $this->assertSame('image/jpeg', $berkas->mime);
+        $this->assertNotEmpty($berkas->data);
     }
 
     public function test_store_rejects_empty_form(): void
@@ -147,19 +157,63 @@ class TanamanCrudTest extends TestCase
         $this->assertSame('lama.jpg', $tanaman->gambar);
     }
 
-    public function test_update_with_new_image_replaces_old_file(): void
+    public function test_update_with_new_image_replaces_stored_image(): void
     {
-        File::put($this->pathGambar('lama.jpg'), 'gambar lama');
         $tanaman = Tanaman::factory()->create(['gambar' => 'lama.jpg']);
+        GambarTanaman::create([
+            'id_tanaman' => $tanaman->id_tanaman,
+            'mime' => 'image/png',
+            'data' => 'gambar lama',
+        ]);
 
         $this->put(route('tanaman.update', $tanaman), $this->dataValid())
             ->assertRedirect(route('tanaman.index'));
 
         $tanaman->refresh();
+        $berkas = $tanaman->berkasGambar;
 
         $this->assertNotSame('lama.jpg', $tanaman->gambar);
-        $this->assertFileDoesNotExist($this->pathGambar('lama.jpg'));
-        $this->assertFileExists($this->pathGambar($tanaman->gambar));
+        $this->assertSame(1, GambarTanaman::count());
+        $this->assertSame('image/jpeg', $berkas->mime);
+        $this->assertNotSame('gambar lama', $berkas->data);
+    }
+
+    public function test_image_route_serves_the_stored_image(): void
+    {
+        $tanaman = Tanaman::factory()->create();
+        GambarTanaman::create([
+            'id_tanaman' => $tanaman->id_tanaman,
+            'mime' => 'image/png',
+            'data' => 'byte-gambar',
+        ]);
+
+        $response = $this->get($tanaman->gambar_url);
+
+        $response->assertOk();
+        $response->assertHeader('content-type', 'image/png');
+        $this->assertSame('byte-gambar', $response->getContent());
+    }
+
+    public function test_image_route_falls_back_to_the_sample_file(): void
+    {
+        File::put($this->pathGambar('contoh.jpg'), 'gambar contoh');
+        $tanaman = Tanaman::factory()->create(['gambar' => 'contoh.jpg']);
+
+        $this->get($tanaman->gambar_url)->assertOk();
+    }
+
+    public function test_image_route_is_public(): void
+    {
+        $tanaman = Tanaman::factory()->create();
+        GambarTanaman::create([
+            'id_tanaman' => $tanaman->id_tanaman,
+            'mime' => 'image/png',
+            'data' => 'byte-gambar',
+        ]);
+
+        auth()->logout();
+
+        $this->get($tanaman->gambar_url)->assertOk();
     }
 
     public function test_update_validates_input(): void
@@ -173,15 +227,19 @@ class TanamanCrudTest extends TestCase
 
     public function test_destroy_deletes_record_and_image(): void
     {
-        File::put($this->pathGambar('hapus.jpg'), 'gambar');
         $tanaman = Tanaman::factory()->create(['gambar' => 'hapus.jpg']);
+        GambarTanaman::create([
+            'id_tanaman' => $tanaman->id_tanaman,
+            'mime' => 'image/jpeg',
+            'data' => 'gambar',
+        ]);
 
         $this->delete(route('tanaman.destroy', $tanaman))
             ->assertRedirect(route('tanaman.index'))
             ->assertSessionHas('success');
 
         $this->assertModelMissing($tanaman);
-        $this->assertFileDoesNotExist($this->pathGambar('hapus.jpg'));
+        $this->assertSame(0, GambarTanaman::count());
     }
 
     public function test_export_pdf_downloads_report(): void

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\GambarTanaman;
 use App\Models\Tanaman;
 use Illuminate\Database\Seeder;
 
@@ -28,7 +29,7 @@ class TanamanSeeder extends Seeder
         ];
 
         foreach ($daftarTanaman as [$gambar, $nama, $jenis, $umur, $lokasi, $perawatan]) {
-            Tanaman::create([
+            $tanaman = Tanaman::create([
                 'gambar' => $gambar,
                 'nama_tanaman' => $nama,
                 'jenis' => $jenis,
@@ -36,6 +37,38 @@ class TanamanSeeder extends Seeder
                 'lokasi_penanaman' => $lokasi,
                 'jenis_perawatan' => $perawatan,
             ]);
+
+            $this->simpanGambar($tanaman, $gambar);
         }
+    }
+
+    /**
+     * Copy a sample photo into tanaman_gambar, which is where the application
+     * reads photos from. The files under public/ are only the source here.
+     */
+    private function simpanGambar(Tanaman $tanaman, string $namaFile): void
+    {
+        $path = public_path(Tanaman::UPLOAD_DIR.'/'.$namaFile);
+
+        if (! is_file($path)) {
+            return;
+        }
+
+        $tipe = [
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+        ];
+
+        $ekstensi = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        GambarTanaman::updateOrCreate(
+            ['id_tanaman' => $tanaman->id_tanaman],
+            [
+                'mime' => $tipe[$ekstensi] ?? 'application/octet-stream',
+                'data' => (string) file_get_contents($path),
+            ],
+        );
     }
 }

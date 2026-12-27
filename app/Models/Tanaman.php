@@ -6,6 +6,7 @@ use Database\Factories\TanamanFactory;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Collection;
 
 class Tanaman extends Model
@@ -14,7 +15,11 @@ class Tanaman extends Model
     use HasFactory;
 
     /**
-     * Folder under public/ where uploaded plant photos are stored.
+     * Folder under public/ holding the sample photos used by the seeder.
+     *
+     * Uploads are no longer written here: the host wipes the container
+     * filesystem after every request, so photo bytes go into the
+     * tanaman_gambar table instead. See GambarTanaman.
      */
     public const UPLOAD_DIR = 'uploads/tanaman';
 
@@ -71,6 +76,16 @@ class Tanaman extends Model
     ];
 
     /**
+     * Stored bytes of this plant's photo.
+     *
+     * @return HasOne<GambarTanaman, $this>
+     */
+    public function berkasGambar(): HasOne
+    {
+        return $this->hasOne(GambarTanaman::class, 'id_tanaman', 'id_tanaman');
+    }
+
+    /**
      * Number of plants per type, keyed by "jenis". Used by the public page and the dashboard.
      *
      * @return Collection<string, int>
@@ -97,10 +112,18 @@ class Tanaman extends Model
 
     /**
      * Public URL of the plant photo.
+     *
+     * Always points at the streaming route rather than a static file, so this
+     * works the same whether the bytes are in the database or still on disk.
+     * The "v" parameter changes whenever the row is saved, which stops the
+     * browser from showing a stale photo after the picture is replaced.
      */
     protected function gambarUrl(): Attribute
     {
-        return Attribute::get(fn (): string => asset(self::UPLOAD_DIR.'/'.$this->gambar));
+        return Attribute::get(fn (): string => route('tanaman.gambar', [
+            'tanaman' => $this->id_tanaman,
+            'v' => $this->updated_at?->timestamp ?? 0,
+        ]));
     }
 
     /**

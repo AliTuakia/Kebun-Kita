@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\GambarTanaman;
 use App\Models\Tanaman;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -78,9 +78,11 @@ class TanamanController extends Controller
             'jenis_perawatan' => ['required', Rule::in(Tanaman::DAFTAR_PERAWATAN)],
         ], self::PESAN, self::NAMA_FIELD);
 
-        $data['gambar'] = $this->simpanGambar($request->file('gambar'));
+        $berkas = $request->file('gambar');
+        $data['gambar'] = $this->namaBerkas($berkas);
 
         $tanaman = Tanaman::create($data);
+        $this->simpanGambar($tanaman, $berkas);
 
         return redirect()->route('tanaman.index')
             ->with('success', "Data tanaman \"{$tanaman->nama_tanaman}\" berhasil ditambahkan.");
@@ -106,14 +108,19 @@ class TanamanController extends Controller
             'jenis_perawatan' => ['required', Rule::in(Tanaman::DAFTAR_PERAWATAN)],
         ], self::PESAN, self::NAMA_FIELD);
 
-        if ($request->hasFile('gambar')) {
-            $this->hapusGambar($tanaman->gambar);
-            $data['gambar'] = $this->simpanGambar($request->file('gambar'));
+        $berkas = $request->hasFile('gambar') ? $request->file('gambar') : null;
+
+        if ($berkas) {
+            $data['gambar'] = $this->namaBerkas($berkas);
         } else {
             unset($data['gambar']);
         }
 
         $tanaman->update($data);
+
+        if ($berkas) {
+            $this->simpanGambar($tanaman, $berkas);
+        }
 
         return redirect()->route('tanaman.index')
             ->with('success', "Data tanaman \"{$tanaman->nama_tanaman}\" berhasil diperbarui.");
@@ -123,7 +130,8 @@ class TanamanController extends Controller
     {
         $nama = $tanaman->nama_tanaman;
 
-        $this->hapusGambar($tanaman->gambar);
+        // tanaman_gambar has an ON DELETE CASCADE foreign key, so the stored
+        // photo goes with the row.
         $tanaman->delete();
 
         return redirect()->route('tanaman.index')
@@ -135,7 +143,7 @@ class TanamanController extends Controller
      */
     public function exportPdf(): Response
     {
-        $daftarTanaman = Tanaman::orderBy('id_tanaman')->get();
+        $daftarTanaman = Tanaman::with('berkasGambar')->orderBy('id_tanaman')->get();
 
         $pdf = Pdf::loadView('admin.tanaman.pdf', [
             'daftarTanaman' => $daftarTanaman,
@@ -145,24 +153,57 @@ class TanamanController extends Controller
         return $pdf->download('laporan-data-tanaman-'.now()->format('Ymd-His').'.pdf');
     }
 
-    private function simpanGambar(UploadedFile $file): string
+    /**
+     * Serve a plant photo. Public, because the catalogue pages use it.
+     */
+    public function gambar(Tanaman $tanaman): Response
     {
-        $namaFile = now()->format('YmdHis').'-'.Str::random(8).'.'.$file->extension();
-        $file->move(public_path(Tanaman::UPLOAD_DIR), $namaFile);
+        $berkas = $tanaman->berkasGambar;
 
-        return $namaFile;
+        if ($berkas !== null) {
+            return response($berkas->data, 200, [
+                'Content-Type' => $berkas->mime,
+                'Content-Length' => (string) strlen($berkas->data),
+                // Safe to cache hard: gambar_url appends a "v" that changes
+                // every time the row is saved.
+                'Cache-Control' => 'public, max-age=31536000',
+            ]);
+        }
+
+        // Rows whose photo is still one of the sample files under public/.
+        $path = public_path(Tanaman::UPLOAD_DIR.'/'.$tanaman->gambar);
+
+        if (is_file($path)) {
+            return response()->file($path, ['Cache-Control' => 'public, max-age=86400']);
+        }
+
+        abort(404);
     }
 
-    private function hapusGambar(?string $namaFile): void
+    /**
+     * A readable, unique name kept on the row for reference and for reports.
+     */
+    private function namaBerkas(UploadedFile $file): string
     {
-        if (! $namaFile) {
-            return;
-        }
+        return now()->format('YmdHis').'-'.Str::random(8).'.'.$file->extension();
+    }
 
-        $path = public_path(Tanaman::UPLOAD_DIR.'/'.$namaFile);
-
-        if (File::exists($path)) {
-            File::delete($path);
-        }
+    /**
+     * Put the uploaded bytes in the database.
+     *
+     * Uploads used to be moved into public/uploads/tanaman, which works on a
+     * local machine but not on the deployed host: its container filesystem is
+     * discarded once the request ends, so the freshly saved photo was already
+     * gone by the time the browser asked for it.
+     */
+    private function simpanGambar(Tanaman $tanaman, UploadedFile $file): void
+    {
+        GambarTanaman::updateOrCreate(
+            ['id_tanaman' => $tanaman->id_tanaman],
+            [
+                'mime' => $file->getMimeType() ?: 'application/octet-stream',
+                'data' => (string) file_get_contents($file->getRealPath()),
+            ],
+        );
     }
 }
